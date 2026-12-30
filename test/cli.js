@@ -911,6 +911,71 @@ describe('concerto-cli', () => {
         });
     });
 
+    describe('#decorate and #extract-decorators (several models)', () => {
+        let dir;
+        let decorators;
+
+        const write = (name, content) => {
+            const file = path.join(dir.path, name);
+            fs.writeFileSync(file, content, 'utf-8');
+            return file;
+        };
+
+        beforeEach(async () => {
+            dir = await tmp.dir({ unsafeCleanup: true });
+            decorators = [path.resolve(__dirname, 'data', 'decorate-dcs.json')];
+        });
+
+        afterEach(async () => {
+            await dir.cleanup();
+        });
+
+        const commands = {
+            decorate: (models, output) => Commands.decorate(models, decorators, undefined, { format: 'cto', output }),
+            extractDecorators: (models, output) => Commands.extractDecorators(models, { locale: 'en', output }),
+        };
+
+        Object.entries(commands).forEach(([name, run]) => {
+            it(`should write a file for each version of a namespace [${name}]`, async () => {
+                const models = [
+                    write('acme1.cto', 'namespace org.acme@1.0.0\n\nconcept A {\n  o String first\n}\n'),
+                    write('acme2.cto', 'namespace org.acme@2.0.0\n\nconcept A {\n  o String second\n}\n'),
+                    write('shop.cto', 'namespace shop@1.0.0\n\nconcept Shop {\n}\n'),
+                ];
+                const output = path.join(dir.path, 'output');
+                await run(models, output);
+                fs.readFileSync(path.join(output, 'org.acme@1.0.0.cto'), 'utf-8').should.contain('o String first');
+                fs.readFileSync(path.join(output, 'org.acme@2.0.0.cto'), 'utf-8').should.contain('o String second');
+                // the name of a file only has the version when it is needed
+                fs.existsSync(path.join(output, 'shop.cto')).should.equal(true);
+            });
+
+            it(`should accept models in any order [${name}]`, async () => {
+                const models = [
+                    write('shop.cto', 'namespace shop@1.0.0\n\nimport org.acme@1.0.0.{A}\n\nconcept Shop {\n  o A a\n}\n'),
+                    write('acme.cto', 'namespace org.acme@1.0.0\n\nconcept A {\n}\n'),
+                ];
+                const output = path.join(dir.path, 'output');
+                await run(models, output);
+                fs.readdirSync(output).should.include.members(['shop.cto', 'org.acme.cto']);
+            });
+
+            it(`should reject a model with a missing import [${name}]`, async () => {
+                const models = [
+                    write('shop.cto', 'namespace shop@1.0.0\n\nimport org.acme@1.0.0.{A}\n\nconcept Shop {\n  o A a\n}\n'),
+                ];
+                await run(models, path.join(dir.path, 'output')).should.be.rejectedWith(/org\.acme@1\.0\.0/);
+            });
+
+            it(`should create the parent directories of the output directory [${name}]`, async () => {
+                const models = [write('acme.cto', 'namespace org.acme@1.0.0\n\nconcept A {\n}\n')];
+                const output = path.join(dir.path, 'build', 'models');
+                await run(models, output);
+                fs.existsSync(path.join(output, 'org.acme.cto')).should.equal(true);
+            });
+        });
+    });
+
     describe('#convert-dcs', () => {
         const dcsJsonFile = path.resolve(__dirname, 'data/decorate-dcs.json');
         const dcsYamlFile = path.resolve(__dirname, 'data/decorate-dcs.yaml');
